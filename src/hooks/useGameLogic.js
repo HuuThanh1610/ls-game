@@ -100,6 +100,7 @@ export function useGameLogic() {
   const [leaderboardLoading, setLeaderboardLoading] = useState(false)
   const toastTimer = useRef()
   const audioCtxRef = useRef(null)
+  const bgmRef = useRef(null)
   const playerNameRef = useRef(playerName)
   const scoreRef = useRef(score)
   const remainingTimeRef = useRef(remainingTime)
@@ -107,6 +108,20 @@ export function useGameLogic() {
   useEffect(() => { playerNameRef.current = playerName }, [playerName])
   useEffect(() => { scoreRef.current = score }, [score])
   useEffect(() => { remainingTimeRef.current = remainingTime }, [remainingTime])
+
+  useEffect(() => {
+    const bgm = new Audio("/assets/coffee-game/bgm-coffee-house-bump.mp3")
+    bgm.loop = true
+    bgm.preload = "auto"
+    bgm.volume = 0.18
+    bgmRef.current = bgm
+
+    return () => {
+      bgm.pause()
+      bgm.src = ""
+      bgmRef.current = null
+    }
+  }, [])
 
   const playSound = useCallback((kind) => {
     if (!soundEnabled) return
@@ -123,7 +138,27 @@ export function useGameLogic() {
     osc.connect(gain); gain.connect(ctx.destination); osc.start(); osc.stop(ctx.currentTime + duration)
   }, [soundEnabled])
 
-  useEffect(() => () => audioCtxRef.current?.close(), [])
+  const startBgm = useCallback(() => {
+    if (!soundEnabled || paused) return
+    const bgm = bgmRef.current
+    if (!bgm) return
+    bgm.play().catch(() => {})
+  }, [paused, soundEnabled])
+
+  useEffect(() => {
+    const bgm = bgmRef.current
+    if (!bgm) return
+    if (!soundEnabled || paused) {
+      bgm.pause()
+      return
+    }
+    bgm.play().catch(() => {})
+  }, [paused, screen, soundEnabled])
+
+  useEffect(() => () => {
+    audioCtxRef.current?.close()
+    bgmRef.current?.pause()
+  }, [])
 
   const notify = useCallback((message) => {
     setToast(message); clearTimeout(toastTimer.current)
@@ -194,7 +229,8 @@ export function useGameLogic() {
     setCards(makeCards()); setFlipped([]); setMatched(new Set()); setWrongCards(new Set())
     setWrongCount(0); setScore(0); setCombo(0); setHighestCombo(0); setRemainingTime(GAME_TIME)
     setMomentum(0); setHints(0); setPaused(false); setLocked(false); setPeeked(new Set()); setScreen(SCREENS.PLAY)
-  }, [])
+    startBgm()
+  }, [startBgm])
 
   const selectCard = useCallback((card) => {
     if (locked || paused || matched.has(card.pairId) || flipped.some((c) => c.uid === card.uid) || flipped.length >= 2) return
