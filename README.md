@@ -20,14 +20,14 @@ npm run build
 
 1. Nhập tên người chơi và chọn **Bắt đầu bài học**.
 2. Lật một thẻ **Luận điểm** và một thẻ **Nội dung** mà bạn cho là tương ứng.
-3. Ghép đúng được +100 điểm; chuỗi đúng liên tiếp nhận hệ số x2 hoặc x3. Ghép sai bị trừ 20 điểm.
+3. Ghép sai bị ghi nhận 1 lần sai; không có thời gian đếm ngược.
 4. Mỗi cặp đúng tăng 25% **Sức mạnh nhân dân**. Khi đạt 100%, bạn nhận một lượt xem nhanh một cặp.
-5. Hoàn thành đủ 8 cặp trong 180 giây để kết thúc bài học và lưu thành tích.
+5. Hoàn thành đủ 8 cặp để kết thúc bài học và lưu thành tích. Bảng xếp hạng ưu tiên số lần sai thấp nhất; nếu bằng nhau, thời gian hoàn thành nhanh hơn sẽ xếp trên.
 
 ## Cấu trúc chính
 
 - `src/data/pairs.js`: 8 cặp luận điểm và nội dung bài học.
-- `src/hooks/useGameLogic.js`: trạng thái trò chơi, tính điểm, đồng hồ và bảng xếp hạng.
+- `src/hooks/useGameLogic.js`: trạng thái trò chơi, thời gian hoàn thành và bảng xếp hạng.
 - `src/components/`: các màn hình và thành phần giao diện.
 - `public/assets/coffee-game/ho-chi-minh-con-nguoi.png`: ảnh nền Bác Hồ dùng xuyên suốt trò chơi.
 - `google-apps-script/Code.gs`: backend Google Sheets cho bảng xếp hạng.
@@ -55,14 +55,17 @@ Làm theo đúng thứ tự, chỉ mất khoảng 5 phút:
    ```
    bằng URL bạn vừa copy ở bước 4.
 
-6. **Kiểm tra hoạt động**: chạy `npm run dev`, chơi thử 1 ván cho đến khi ghép hết cặp hoặc hết giờ. Sau đó mở lại Google Sheet — sẽ thấy sheet `TuTuongHCM_ConNguoi` tự động xuất hiện với 3 cột `Tên / Điểm / Thời gian` và dòng kết quả vừa chơi. Nếu chưa thấy, đợi vài giây rồi bấm F5 làm mới Sheet.
+6. **Kiểm tra hoạt động**: chạy `npm run dev`, chơi thử 1 ván cho đến khi ghép hết cặp. Sau đó mở lại Google Sheet — sẽ thấy sheet `TuTuongHCM_ConNguoi` tự động xuất hiện với 4 cột `Tên / Lần sai / Thời gian / Ngày chơi` và dòng kết quả vừa chơi. Nếu chưa thấy, đợi vài giây rồi bấm F5 làm mới Sheet.
 
 7. **Khi cập nhật code sau này**: nếu bạn sửa lại `Code.gs`, phải **Deploy lại** (Deploy → Manage deployments → biểu tượng bút chì → chọn version mới → Deploy) thì thay đổi mới có hiệu lực — sửa trực tiếp trong trình soạn thảo mà không deploy lại sẽ không cập nhật cho Web App đang chạy.
+
+> Lần deploy đầu tiên của luật mới sẽ tự động lưu trữ sheet cũ thành `TuTuongHCM_ConNguoi_legacy_...` vì điểm số cũ không thể quy đổi chính xác thành số lần sai, rồi tạo lại bảng thành tích đúng schema.
 
 Script sử dụng sheet `TuTuongHCM_ConNguoi` với các cột:
 
 - A: `Tên`
-- B: `Điểm`
+- B: `Lần sai`
 - C: `Thời gian`
+- D: `Ngày chơi`
 
-Mỗi người chơi được nhận diện qua 1 mã 4 số ngẫu nhiên lưu trong trình duyệt (`#1234` sau tên) — chơi lại nhiều lần trên cùng máy sẽ cập nhật đè lên điểm cao nhất của chính người đó, không tạo dòng mới mỗi lần chơi.
+Mỗi người bắt đầu từ Trang chính được gắn một mã 4 số (`#1234` sau tên) và có một dòng kết quả riêng. Khi chọn **Học lại**, người chơi giữ nguyên mã và kết quả vừa hoàn thành sẽ thay thế kết quả trước đó của họ, kể cả khi kết quả mới thấp hơn. Bảng xếp hạng và các dòng trong Sheet được sắp theo số lần sai tăng dần, sau đó theo thời gian hoàn thành tăng dần.

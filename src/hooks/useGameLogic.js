@@ -2,12 +2,11 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { pairs } from "../data/pairs"
 import { fetchLeaderboard, submitScore } from "../services/api"
 
-export const SCREENS = { START: "start", PLAY: "play", RESULT: "result", LEADERBOARD: "leaderboard", TIMEOUT: "timeout" }
-export const GAME_TIME = 180
+export const SCREENS = { START: "start", PLAY: "play", RESULT: "result", LEADERBOARD: "leaderboard" }
 export const TOTAL_PAIRS = pairs.length
 const LEADERBOARD_KEY = "hcm-humanity-leaderboard"
 const LEADERBOARD_LIMIT = 30
-const PLAYER_CODE_KEY = "hcm-humanity-player-code"
+const NO_DURATION = Number.MAX_SAFE_INTEGER
 
 const shuffle = (items) => [...items].sort(() => Math.random() - 0.5)
 const makeCards = () => shuffle(pairs.flatMap((pair, pairId) => [
@@ -15,21 +14,16 @@ const makeCards = () => shuffle(pairs.flatMap((pair, pairId) => [
   { uid: `${pairId}-def`, pairId, type: "def", text: pair.def },
 ]))
 const generatePlayerCode = () => String(Math.floor(1000 + Math.random() * 9000))
-const getOrCreatePlayerCode = () => {
-  const saved = localStorage.getItem(PLAYER_CODE_KEY)
-  if (saved) return saved
-  const next = generatePlayerCode()
-  localStorage.setItem(PLAYER_CODE_KEY, next)
-  return next
-}
+const generateAttemptId = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`
 const formatDisplayName = (name, code) => `${name.trim()} · #${code}`
+const formatPlayerId = (name, code) => `${name.trim().toLocaleLowerCase("vi-VN")}#${code}`
 const parsePlayerMeta = (name) => {
   const text = String(name || "").trim()
   const match = text.match(/^(.*?)\s*[·-]\s*#(\d{4})$/)
   if (!match) return { name: text, playerCode: "", playerId: text.toLowerCase() }
   const cleanName = match[1].trim()
   const playerCode = match[2]
-  return { name: cleanName, playerCode, playerId: playerCode }
+  return { name: cleanName, playerCode, playerId: formatPlayerId(cleanName, playerCode) }
 }
 const normalizeTimestamp = (value) => {
   const text = String(value || "").trim()
@@ -42,52 +36,54 @@ const normalizeTimestamp = (value) => {
     timeLabel: timeLabelPart || "",
   }
 }
+const normalizeDate = (value) => {
+  const text = String(value || "").trim()
+  if (!text) return ""
+  if (/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(text)) return text
+  const parsed = new Date(text)
+  return Number.isNaN(parsed.getTime())
+    ? text
+    : new Intl.DateTimeFormat("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" }).format(parsed)
+}
 const normalizeEntry = (entry, index = 0) => {
   const fallbackStamp = normalizeTimestamp(entry.playedAt ?? entry.timeStamp ?? entry.timeText ?? entry.time)
   const duration = Number(entry.seconds ?? entry.time)
   const hasDuration = Number.isFinite(duration)
+  const wrongCountValue = entry.wrongCount ?? entry.mistakes ?? entry.errors
+  const hasWrongCount = wrongCountValue !== undefined && Number.isFinite(Number(wrongCountValue))
   const playerMeta = parsePlayerMeta(entry.displayName ?? entry.name)
   return {
     id: entry.id ?? `${playerMeta.playerId || entry.name || "player"}-${entry.date ?? "date"}-${index}`,
     name: entry.name && entry.playerCode ? entry.name : (playerMeta.name || "Ẩn danh"),
     playerCode: entry.playerCode ?? playerMeta.playerCode,
-    playerId: entry.playerId ?? playerMeta.playerId,
+    playerId: playerMeta.playerId || entry.playerId,
     displayName: entry.displayName ?? (playerMeta.playerCode ? formatDisplayName(playerMeta.name, playerMeta.playerCode) : (entry.name ?? "Ẩn danh")),
-    score: Number(entry.score) || 0,
-    seconds: hasDuration ? duration : GAME_TIME,
+    wrongCount: hasWrongCount ? Number(wrongCountValue) : 0,
+    isLegacy: entry.isLegacy ?? !hasWrongCount,
+    seconds: hasDuration ? duration : NO_DURATION,
     timeLabel: hasDuration ? `${duration}s` : (entry.timeLabel ?? fallbackStamp.timeLabel ?? "-"),
-    date: entry.date ?? fallbackStamp.date ?? "",
+    date: normalizeDate(entry.date ?? fallbackStamp.date),
     playedAt: entry.playedAt ?? fallbackStamp.playedAt ?? "",
   }
 }
-const rankEntries = (entries) => Array.from(entries.reduce((best, entry) => {
-  const normalized = normalizeEntry(entry)
-  const current = best.get(normalized.playerId)
-  if (!current) {
-    best.set(normalized.playerId, normalized)
-    return best
-  }
-  if (normalized.score > current.score || (normalized.score === current.score && normalized.seconds < current.seconds)) {
-    best.set(normalized.playerId, { ...normalized, displayName: normalized.displayName, name: normalized.name, playerCode: normalized.playerCode })
-    return best
-  }
-  best.set(normalized.playerId, { ...current, displayName: normalized.displayName, name: normalized.name, playerCode: normalized.playerCode })
-  return best
-}, new Map()).values()).sort((a, b) => b.score - a.score || a.seconds - b.seconds).slice(0, LEADERBOARD_LIMIT)
+const rankEntries = (entries) => Array.from(entries
+  .map((entry, index) => normalizeEntry(entry, index))
+  .filter((entry) => !entry.isLegacy)
+  .reduce((latest, entry) => latest.set(entry.playerId, entry), new Map())
+  .values())
+  .sort((a, b) => a.wrongCount - b.wrongCount || a.seconds - b.seconds)
+  .slice(0, LEADERBOARD_LIMIT)
 
 export function useGameLogic() {
   const [screen, setScreen] = useState(SCREENS.START)
   const [playerName, setPlayerName] = useState("")
-  const [playerCode] = useState(() => getOrCreatePlayerCode())
+  const [playerCode, setPlayerCode] = useState(() => generatePlayerCode())
   const [cards, setCards] = useState([])
   const [flipped, setFlipped] = useState([])
   const [matched, setMatched] = useState(new Set())
   const [wrongCards, setWrongCards] = useState(new Set())
   const [wrongCount, setWrongCount] = useState(0)
-  const [score, setScore] = useState(0)
-  const [combo, setCombo] = useState(0)
-  const [highestCombo, setHighestCombo] = useState(0)
-  const [remainingTime, setRemainingTime] = useState(GAME_TIME)
+  const [elapsedTime, setElapsedTime] = useState(0)
   const [momentum, setMomentum] = useState(0)
   const [hints, setHints] = useState(0)
   const [paused, setPaused] = useState(false)
@@ -102,12 +98,26 @@ export function useGameLogic() {
   const audioCtxRef = useRef(null)
   const bgmRef = useRef(null)
   const playerNameRef = useRef(playerName)
-  const scoreRef = useRef(score)
-  const remainingTimeRef = useRef(remainingTime)
+  const playerCodeRef = useRef(playerCode)
+  const attemptIdRef = useRef(generateAttemptId())
+  const wrongCountRef = useRef(wrongCount)
+  const elapsedTimeRef = useRef(elapsedTime)
+  const startedAtRef = useRef(null)
+  const pausedAtRef = useRef(null)
+  const pausedDurationRef = useRef(0)
+  const wasPausedRef = useRef(false)
 
   useEffect(() => { playerNameRef.current = playerName }, [playerName])
-  useEffect(() => { scoreRef.current = score }, [score])
-  useEffect(() => { remainingTimeRef.current = remainingTime }, [remainingTime])
+  useEffect(() => { wrongCountRef.current = wrongCount }, [wrongCount])
+  useEffect(() => { elapsedTimeRef.current = elapsedTime }, [elapsedTime])
+
+  const getElapsedSeconds = useCallback(() => {
+    if (!startedAtRef.current) return elapsedTimeRef.current
+    const end = pausedAtRef.current ?? Date.now()
+    const seconds = Math.max(0, Math.floor((end - startedAtRef.current - pausedDurationRef.current) / 1000))
+    elapsedTimeRef.current = seconds
+    return seconds
+  }, [])
 
   useEffect(() => {
     const bgm = new Audio("/assets/coffee-game/bgm-coffee-house-bump.mp3")
@@ -167,19 +177,18 @@ export function useGameLogic() {
 
   const refreshLeaderboard = useCallback(async () => {
     setLeaderboardLoading(true)
+    const local = rankEntries(JSON.parse(localStorage.getItem(LEADERBOARD_KEY) || "[]"))
     let next = []
     try {
       const remote = await fetchLeaderboard()
       if (remote.length) {
-        next = rankEntries(remote.map((entry, index) => normalizeEntry(entry, index)))
+        next = rankEntries(remote)
       }
     } catch {
       // Dùng bảng xếp hạng cục bộ khi nguồn Google không khả dụng.
     }
 
-    if (!next.length) {
-      next = rankEntries(JSON.parse(localStorage.getItem(LEADERBOARD_KEY) || "[]"))
-    }
+    if (!next.length) next = local
 
     setLeaderboard(next)
     localStorage.setItem(LEADERBOARD_KEY, JSON.stringify(next))
@@ -188,19 +197,22 @@ export function useGameLogic() {
   }, [])
 
   const saveResult = useCallback((overrides = {}) => {
-    const duration = overrides.time ?? GAME_TIME - remainingTimeRef.current
+    const duration = overrides.time ?? getElapsedSeconds()
     const cleanName = playerNameRef.current.trim()
+    const currentPlayerCode = playerCodeRef.current
+    const completedAt = new Date().toISOString()
     const record = {
-      id: playerCode,
-      playerId: playerCode,
-      playerCode,
+      id: attemptIdRef.current,
+      playerId: formatPlayerId(cleanName, currentPlayerCode),
+      playerCode: currentPlayerCode,
       name: cleanName,
-      displayName: formatDisplayName(cleanName, playerCode),
-      score: overrides.score ?? scoreRef.current,
+      displayName: formatDisplayName(cleanName, currentPlayerCode),
+      wrongCount: overrides.wrongCount ?? wrongCountRef.current,
       seconds: duration,
       timeLabel: `${duration}s`,
       date: new Date().toLocaleDateString("vi-VN"),
       playedAt: new Date().toLocaleString("vi-VN"),
+      completedAt,
     }
     const old = JSON.parse(localStorage.getItem(LEADERBOARD_KEY) || "[]")
     const next = rankEntries([...old, record])
@@ -209,28 +221,49 @@ export function useGameLogic() {
     submitScore(record)
       .catch(() => {})
       .finally(() => refreshLeaderboard())
-  }, [playerCode, refreshLeaderboard])
+  }, [getElapsedSeconds, refreshLeaderboard])
+
+  useEffect(() => {
+    if (screen !== SCREENS.PLAY || !startedAtRef.current) return
+    if (paused && !wasPausedRef.current) {
+      pausedAtRef.current = Date.now()
+    } else if (!paused && wasPausedRef.current && pausedAtRef.current) {
+      pausedDurationRef.current += Date.now() - pausedAtRef.current
+      pausedAtRef.current = null
+    }
+    wasPausedRef.current = paused
+  }, [paused, screen])
 
   useEffect(() => {
     if (screen !== SCREENS.PLAY || paused) return
-    const timer = setInterval(() => setRemainingTime((t) => {
-      if (t <= 1) {
-        clearInterval(timer)
-        queueMicrotask(() => { saveResult({ time: GAME_TIME }); setScreen(SCREENS.TIMEOUT) })
-        return 0
-      }
-      if (t === 11) playSound("warning")
-      return t - 1
-    }), 1000)
+    const timer = setInterval(() => setElapsedTime(getElapsedSeconds()), 250)
     return () => clearInterval(timer)
-  }, [screen, paused, saveResult, playSound])
+  }, [getElapsedSeconds, paused, screen])
 
-  const startGame = useCallback(() => {
+  const prepareGame = useCallback(() => {
+    attemptIdRef.current = generateAttemptId()
+    startedAtRef.current = Date.now()
+    pausedAtRef.current = null
+    pausedDurationRef.current = 0
+    wasPausedRef.current = false
+    wrongCountRef.current = 0
+    elapsedTimeRef.current = 0
     setCards(makeCards()); setFlipped([]); setMatched(new Set()); setWrongCards(new Set())
-    setWrongCount(0); setScore(0); setCombo(0); setHighestCombo(0); setRemainingTime(GAME_TIME)
+    setWrongCount(0); setElapsedTime(0)
     setMomentum(0); setHints(0); setPaused(false); setLocked(false); setPeeked(new Set()); setScreen(SCREENS.PLAY)
     startBgm()
   }, [startBgm])
+
+  const startGame = useCallback(() => {
+    const nextPlayerCode = generatePlayerCode()
+    playerCodeRef.current = nextPlayerCode
+    setPlayerCode(nextPlayerCode)
+    prepareGame()
+  }, [prepareGame])
+
+  const replayGame = useCallback(() => {
+    prepareGame()
+  }, [prepareGame])
 
   const selectCard = useCallback((card) => {
     if (locked || paused || matched.has(card.pairId) || flipped.some((c) => c.uid === card.uid) || flipped.length >= 2) return
@@ -242,18 +275,28 @@ export function useGameLogic() {
     if (a.pairId === b.pairId && a.type !== b.type) {
       setTimeout(() => {
         const nextMatched = new Set(matched).add(a.pairId)
-        const nextCombo = combo + 1; const multiplier = nextCombo >= 3 ? 3 : nextCombo >= 2 ? 2 : 1
-        const nextScore = score + 100 * multiplier
-        setMatched(nextMatched); setCombo(nextCombo); setHighestCombo((v) => Math.max(v, nextCombo)); setScore(nextScore)
+        setMatched(nextMatched)
         setMomentum((v) => { const n = v + 25; if (n >= 100) { setHints((h) => h + 1); notify("Sức mạnh nhân dân — nhận 1 quyền trợ giúp"); return 0 } return n })
-        setFlipped([]); setLocked(false); notify(`KẾT NỐI ĐÚNG  +${100 * multiplier}`); playSound("correct")
-        if (nextMatched.size === pairs.length) { setTimeout(() => { playSound("finish"); saveResult({ score: nextScore }); setScreen(SCREENS.RESULT) }, 600) }
+        setFlipped([]); setLocked(false); notify("KẾT NỐI ĐÚNG"); playSound("correct")
+        if (nextMatched.size === pairs.length) {
+          const completedSeconds = getElapsedSeconds()
+          const completedWrongCount = wrongCountRef.current
+          elapsedTimeRef.current = completedSeconds
+          setElapsedTime(completedSeconds)
+          setTimeout(() => {
+            playSound("finish")
+            saveResult({ time: completedSeconds, wrongCount: completedWrongCount })
+            setScreen(SCREENS.RESULT)
+          }, 600)
+        }
       }, 450)
     } else {
-      setWrongCards(new Set([a.uid, b.uid])); setWrongCount((v) => v + 1); setScore((v) => Math.max(0, v - 20)); setCombo(0); notify("CHƯA ĐÚNG  −20"); playSound("wrong")
+      const nextWrongCount = wrongCountRef.current + 1
+      wrongCountRef.current = nextWrongCount
+      setWrongCards(new Set([a.uid, b.uid])); setWrongCount(nextWrongCount); notify("CHƯA ĐÚNG"); playSound("wrong")
       setTimeout(() => { setWrongCards(new Set()); setFlipped([]); setLocked(false) }, 800)
     }
-  }, [combo, flipped, locked, matched, notify, paused, playSound, saveResult, score])
+  }, [flipped, getElapsedSeconds, locked, matched, notify, paused, playSound, saveResult])
 
   const useHint = useCallback(() => {
     if (!hints || locked) return notify("Hãy tích lũy đầy khí thế trước")
@@ -263,5 +306,5 @@ export function useGameLogic() {
     setTimeout(() => setPeeked(new Set()), 2000)
   }, [cards, hints, locked, matched, notify])
 
-  return { screen, setScreen, playerName, setPlayerName, playerCode, playerId: playerCode, playerDisplayName: playerName.trim() ? formatDisplayName(playerName, playerCode) : "", cards, flipped, matched, wrongCards, wrongCount, score, combo, highestCombo, remainingTime, momentum, hints, paused, setPaused, soundEnabled, setSoundEnabled, rulesOpen, setRulesOpen, toast, locked, peeked, leaderboard, leaderboardLoading, refreshLeaderboard, startGame, selectCard, useHint }
+  return { screen, setScreen, playerName, setPlayerName, playerCode, playerId: playerName.trim() ? formatPlayerId(playerName, playerCode) : "", playerDisplayName: playerName.trim() ? formatDisplayName(playerName, playerCode) : "", cards, flipped, matched, wrongCards, wrongCount, elapsedTime, momentum, hints, paused, setPaused, soundEnabled, setSoundEnabled, rulesOpen, setRulesOpen, toast, locked, peeked, leaderboard, leaderboardLoading, refreshLeaderboard, startGame, replayGame, selectCard, useHint }
 }

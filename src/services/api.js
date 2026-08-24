@@ -11,8 +11,9 @@ export async function submitScore(record) {
   const query = toQueryString({
     action: "submit",
     name: record.displayName,
-    score: record.score,
+    wrongCount: record.wrongCount,
     seconds: record.seconds,
+    completedAt: record.completedAt,
   })
   await fetch(`${URL}?${query}`, { method: "GET", mode: "no-cors" })
 }

@@ -1,6 +1,7 @@
 const SHEET_NAME = 'TuTuongHCM_ConNguoi';
-const HEADERS = ['Tên', 'Điểm', 'Thời gian'];
+const HEADERS = ['Tên', 'Lần sai', 'Thời gian', 'Ngày chơi'];
 const LEADERBOARD_LIMIT = 30;
+const SCHEMA_VERSION = 'wrong-count-v2';
 
 function doGet(e) {
   const params = e && e.parameter ? e.parameter : {};
@@ -27,28 +28,27 @@ function submitScore_(params) {
   try {
     const sheet = getLeaderboardSheet_();
     const displayName = sanitizeText_(params.name, 'Ẩn danh');
-    const playerMeta = parsePlayerMeta_(displayName);
-    const nextScore = toNumber_(params.score, 0);
-    const nextSeconds = toNumber_(params.seconds, 180);
-    const nextTime = formatLeaderboardTime_(nextSeconds, new Date());
-    const existing = findPlayerRow_(sheet, playerMeta.playerId);
-
-    if (!existing) {
-      sheet.appendRow([displayName, nextScore, nextTime]);
-    } else {
-      const currentScore = toNumber_(existing.score, 0);
-      const currentTime = parseLeaderboardTime_(existing.time);
-      const isBetter = nextScore > currentScore || (nextScore === currentScore && nextSeconds < currentTime.seconds);
-
-      sheet.getRange(existing.rowNumber, 1).setValue(displayName);
-      if (isBetter) {
-        sheet.getRange(existing.rowNumber, 2, 1, 2).setValues([[nextScore, nextTime]]);
-      }
+    const nextWrongCount = toNumber_(params.wrongCount, null);
+    const nextSeconds = toNumber_(params.seconds, null);
+    if (nextWrongCount === null || nextSeconds === null || nextWrongCount < 0 || nextSeconds < 0) {
+      return jsonOutput_({ ok: false, error: 'Invalid result data' });
     }
+    const completedAt = parseClientDate_(params.completedAt);
+    const nextTime = formatDuration_(nextSeconds);
+    const nextDate = formatDate_(completedAt);
+    const existingRow = findPlayerRow_(sheet, displayName);
+    const nextResult = [[displayName, Math.floor(nextWrongCount), nextTime, nextDate]];
+
+    if (existingRow) {
+      sheet.getRange(existingRow, 1, 1, HEADERS.length).setValues(nextResult);
+    } else {
+      sheet.appendRow(nextResult[0]);
+    }
+    sortLeaderboardSheet_(sheet);
 
     return jsonOutput_({
       ok: true,
-      message: 'Score saved',
+      message: 'Result saved',
     });
   } finally {
     lock.releaseLock();
@@ -64,9 +64,9 @@ function fetchLeaderboard_() {
   }
 
   const rows = sheet.getRange(2, 1, lastRow - 1, HEADERS.length).getValues();
-  const bestByPlayer = rows
+  const ranked = rows
     .map(function(row, index) {
-      const timeInfo = parseLeaderboardTime_(row[2]);
+      const timeInfo = parseLeaderboardTime_(row[2], row[3]);
       const playerMeta = parsePlayerMeta_(row[0]);
       return {
         id: 'row-' + (index + 2),
@@ -74,7 +74,7 @@ function fetchLeaderboard_() {
         name: playerMeta.displayName,
         displayName: playerMeta.displayName,
         playerId: playerMeta.playerId,
-        score: toNumber_(row[1], 0),
+        wrongCount: toNumber_(row[1], 0),
         time: timeInfo.seconds,
         timeLabel: timeInfo.timeLabel,
         date: timeInfo.date,
@@ -83,49 +83,10 @@ function fetchLeaderboard_() {
       };
     })
     .filter(function(entry) {
-      return entry.name || entry.score || entry.playedAt;
+      return entry.name || entry.wrongCount || entry.playedAt;
     })
-    .reduce(function(best, entry) {
-      const current = best[entry.playerId];
-      if (!current) {
-        best[entry.playerId] = entry;
-        return best;
-      }
-      if (entry.score > current.score || (entry.score === current.score && entry.seconds < current.seconds)) {
-        best[entry.playerId] = {
-          id: entry.id,
-          rowNumber: entry.rowNumber,
-          name: entry.name,
-          displayName: entry.displayName,
-          playerId: entry.playerId,
-          score: entry.score,
-          time: entry.time,
-          timeLabel: entry.timeLabel,
-          date: entry.date,
-          playedAt: entry.playedAt,
-          seconds: entry.seconds,
-        };
-        return best;
-      }
-      best[entry.playerId] = {
-        id: current.id,
-        rowNumber: current.rowNumber,
-        name: entry.name,
-        displayName: entry.displayName,
-        playerId: current.playerId,
-        score: current.score,
-        time: current.time,
-        timeLabel: current.timeLabel,
-        date: current.date,
-        playedAt: current.playedAt,
-        seconds: current.seconds,
-      };
-      return best;
-    }, {});
-  const ranked = Object.keys(bestByPlayer)
-    .map(function(playerId) { return bestByPlayer[playerId]; })
     .sort(function(a, b) {
-      if (b.score !== a.score) return b.score - a.score;
+      if (a.wrongCount !== b.wrongCount) return a.wrongCount - b.wrongCount;
       if (a.seconds !== b.seconds) return a.seconds - b.seconds;
       return a.rowNumber - b.rowNumber;
     })
@@ -140,10 +101,21 @@ function getLeaderboardSheet_() {
 
   if (!sheet) {
     sheet = spreadsheet.insertSheet(SHEET_NAME);
+  } else if (isLegacySheet_(sheet)) {
+    const archiveName = `${SHEET_NAME}_legacy_${Utilities.formatDate(new Date(), 'Asia/Ho_Chi_Minh', 'yyyyMMdd_HHmmss')}`;
+    sheet.setName(archiveName);
+    sheet = spreadsheet.insertSheet(SHEET_NAME);
   }
 
   ensureHeaders_(sheet);
+  sheet.getRange(1, 1).setNote(SCHEMA_VERSION);
   return sheet;
+}
+
+function isLegacySheet_(sheet) {
+  if (sheet.getLastRow() < 2) return false;
+  const headers = sheet.getRange(1, 1, 1, HEADERS.length).getValues()[0];
+  return sheet.getRange(1, 1).getNote() !== SCHEMA_VERSION || headers[1] !== HEADERS[1];
 }
 
 function ensureHeaders_(sheet) {
@@ -173,19 +145,34 @@ function toNumber_(value, fallback) {
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
-function formatTimestamp_(date) {
-  const timezone = Session.getScriptTimeZone() || 'Asia/Bangkok';
-  return Utilities.formatDate(date, timezone, 'HH:mm:ss d/M/yyyy');
+function formatDuration_(seconds) {
+  return Math.floor(seconds) + 's';
 }
 
-function formatLeaderboardTime_(seconds, date) {
-  return seconds + 's - ' + formatTimestamp_(date);
+function formatDate_(date) {
+  return Utilities.formatDate(date, 'Asia/Ho_Chi_Minh', 'd/M/yyyy');
 }
 
-function parseLeaderboardTime_(value) {
+function parseClientDate_(value) {
+  const parsed = new Date(String(value || ''));
+  return isNaN(parsed.getTime()) ? new Date() : parsed;
+}
+
+function parseLeaderboardTime_(value, dateValue) {
   const raw = String(value || '').trim();
   if (!raw) {
-    return { playedAt: '', timeLabel: '', date: '', seconds: 180 };
+    return { playedAt: '', timeLabel: '', date: '', seconds: 999999999 };
+  }
+
+  if (!raw.includes(' - ')) {
+    const date = formatSheetDate_(dateValue);
+    const seconds = parseSeconds_(raw);
+    return {
+      playedAt: date,
+      timeLabel: seconds === 999999999 ? raw : formatDuration_(seconds),
+      date: date,
+      seconds: seconds,
+    };
   }
 
   const parts = raw.split(' - ');
@@ -200,9 +187,35 @@ function parseLeaderboardTime_(value) {
   };
 }
 
+function formatSheetDate_(value) {
+  if (value instanceof Date && !isNaN(value.getTime())) {
+    return formatDate_(value);
+  }
+
+  const text = String(value || '').trim();
+  if (!text) return '';
+  if (/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(text)) return text;
+
+  const parsed = new Date(text);
+  return isNaN(parsed.getTime()) ? text : formatDate_(parsed);
+}
+
+function sortLeaderboardSheet_(sheet) {
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 3) return;
+
+  const rows = sheet.getRange(2, 1, lastRow - 1, HEADERS.length).getValues();
+  rows.sort(function(a, b) {
+    const wrongDifference = toNumber_(a[1], 999999999) - toNumber_(b[1], 999999999);
+    if (wrongDifference !== 0) return wrongDifference;
+    return parseSeconds_(a[2]) - parseSeconds_(b[2]);
+  });
+  sheet.getRange(2, 1, rows.length, HEADERS.length).setValues(rows);
+}
+
 function parseSeconds_(value) {
   const match = String(value || '').match(/(\d+)/);
-  return match ? Number(match[1]) : 180;
+  return match ? Number(match[1]) : 999999999;
 }
 
 function parsePlayerMeta_(value) {
@@ -217,24 +230,19 @@ function parsePlayerMeta_(value) {
 
   return {
     displayName: match[1].trim() + ' · #' + match[2],
-    playerId: match[2],
+    playerId: match[1].trim().toLowerCase() + '#' + match[2],
   };
 }
 
-function findPlayerRow_(sheet, playerId) {
+function findPlayerRow_(sheet, displayName) {
   const lastRow = sheet.getLastRow();
   if (lastRow < 2) return null;
 
-  const names = sheet.getRange(2, 1, lastRow - 1, 3).getValues();
+  const target = sanitizeText_(displayName, '').toLowerCase();
+  const names = sheet.getRange(2, 1, lastRow - 1, 1).getValues();
   for (var index = 0; index < names.length; index += 1) {
-    const row = names[index];
-    const meta = parsePlayerMeta_(row[0]);
-    if (meta.playerId === playerId) {
-      return {
-        rowNumber: index + 2,
-        score: row[1],
-        time: row[2],
-      };
+    if (sanitizeText_(names[index][0], '').toLowerCase() === target) {
+      return index + 2;
     }
   }
 

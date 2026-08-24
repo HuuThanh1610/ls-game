@@ -1,6 +1,6 @@
 import { BookOpen, Volume2, VolumeX } from "lucide-react"
 import BrandMark from "./BrandMark"
-import { GAME_TIME, TOTAL_PAIRS } from "../hooks/useGameLogic"
+import { TOTAL_PAIRS } from "../hooks/useGameLogic"
 
 const beanParticles = [
   { x: "2%", size: 15, drift: 44, sway: -22, duration: 9.2, delay: -1.6, opacity: 0.18, rotate: 520 },
@@ -35,8 +35,8 @@ export default function StartScreen({ game }) {
       <h2>Con người là ai? Con người có vai trò gì trong cách mạng?</h2>
       <p className="hero-desc">Ghép đúng mỗi luận điểm với nội dung tương ứng để hiểu quan niệm của Hồ Chí Minh về con người — vừa là mục tiêu, vừa là động lực của cách mạng.</p>
       <form className="start-form" onSubmit={submit}><label htmlFor="player">Tên người tham gia</label><div className={`name-field ${!game.playerName.trim() ? "empty" : ""}`}><input id="player" maxLength="30" autoFocus value={game.playerName} onChange={(e) => game.setPlayerName(e.target.value)} placeholder="Nhập tên của bạn"/><button type="submit" disabled={!game.playerName.trim()}>BẮT ĐẦU BÀI HỌC <span>→</span></button></div></form>
-      <p className="player-code-note">Mã người chơi: <b>#{game.playerCode}</b>{game.playerDisplayName ? ` · hiển thị: ${game.playerDisplayName}` : ""}</p>
-      <div className="steps">{["Lật hai thẻ kiến thức", "Ghép luận điểm với nội dung", `Hoàn thành trong ${GAME_TIME} giây`].map((x, i) => <div key={x}><b>0{i + 1}</b><span>{x}</span></div>)}</div>
+      <p className="player-code-note">Mỗi người có một kết quả mới nhất; chọn Học lại sẽ cập nhật kết quả của chính người đó.</p>
+      <div className="steps">{["Lật hai thẻ kiến thức", "Ghép luận điểm với nội dung", "Sai ít nhất, hoàn thành nhanh nhất"].map((x, i) => <div key={x}><b>0{i + 1}</b><span>{x}</span></div>)}</div>
     </section>
     <aside className="coffee-note"><span>{String(TOTAL_PAIRS).padStart(2, "0")}</span><p>LUẬN ĐIỂM TRỌNG TÂM<br/><b>HAI NỘI DUNG CỐT LÕI</b></p></aside>
   </main>

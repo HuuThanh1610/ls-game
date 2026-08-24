@@ -9,6 +9,8 @@
 @media(max-width:700px){.scene--start{padding:20px;background-position:62% center}.scene--start:before{background:rgba(19,8,4,.72)}.landing-nav .brand>span:last-child{display:none}.outline-btn{padding:0 12px;font-size:0}.hero-copy{width:100%;margin-top:12vh}.hero-copy h1{font-size:clamp(48px,15vw,76px)}.hero-copy h2{font-size:17px}.name-field{display:block}.name-field button{width:100%}.steps{flex-direction:column;gap:5px}.coffee-note{display:none}.game-header{padding:7px 12px}.stats{width:100%;overflow:hidden}.stat{min-width:0;flex:1;padding:3px 5px}.stat span{font-size:7px}.game-layout{display:block;min-height:auto;padding:10px}.board{padding:8px}.board-top{height:20px}.card-grid{gap:5px}.memory-card{aspect-ratio:.82/1}.card-back{flex-direction:column}.card-back small{display:none}.card-front{gap:4px;padding:4px}.card-front span{font-size:clamp(7px,2.1vw,10px);line-height:1.2}.card-front em{font-size:5px;padding:2px 4px}.result-stats{grid-template-columns:repeat(2,1fr)}.result-stats div{border-bottom:1px solid rgba(255,255,255,.1)}.result-actions{flex-direction:column}.leaderboard{padding:18px 10px}.lb-head{display:none}.lb-row{grid-template-columns:42px 1.5fr .7fr .7fr}.lb-row span:last-child{display:none}.result-name{flex-wrap:wrap}.modal-panel{padding:28px 20px}.scene--result{padding:12px}.scene--result{background-position:center}.leaderboard h1{font-size:30px}}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
 
+.result-stats{grid-template-columns:repeat(3,1fr)}
+
 /* Theme: Ho Chi Minh thought on people — the goal and driving force of revolution */
 :root{background:#210504;--espresso:#310706;--brown:#68110f;--caramel:#b52a20;--cream:#f7f3e8;--leaf:#8b1e1e;--gold:#f4c542;--red:#d43b32;--green:#d4af37}
 html,body,#root{background:#210504}
@@ -42,3 +44,4 @@ html,body,#root{background:#210504}
 .lb-row{border-radius:5px;background:rgba(255,248,224,.055)}
 @media(max-width:700px){.scene--start:before{background:rgba(39,4,3,.78)}}
 .brand strong{font-size:16px}.brand--compact strong{font-size:12px}.card-back-word{font-size:9px}
+.modal-panel{max-height:calc(100vh - 40px);overflow-y:auto}
